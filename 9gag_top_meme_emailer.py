@@ -345,10 +345,13 @@ def collect_candidates(per_section_target, excluded_ids):
     Pages through the hot feed until each category has at least
     `per_section_target` candidates, or MAX_CANDIDATE_PAGES is reached.
     """
+    global LAST_FEED_POST_COUNT
     buckets = {"photo": [], "video": [], "gif": []}
     seen_ids = set()
+    LAST_FEED_POST_COUNT = 0
 
     for posts in fetch_hot_pages():
+        LAST_FEED_POST_COUNT += len(posts)
         for post in posts:
             post_id = post.get("id")
             if post_id in seen_ids:
@@ -442,6 +445,12 @@ def download_meme(candidate, rank, output_dir):
     }
 
 
+# How many posts the hot feed returned in the last collect_candidates(), and
+# how many of them were new candidates: tells "feed broken" from "nothing new".
+LAST_FEED_POST_COUNT = None
+LAST_CANDIDATE_COUNT = None
+
+
 def get_top_memes_by_section(per_section, output_dir, excluded_ids):
     """Return {'photo': [...], 'video': [...], 'gif': [...]}, each the top
     `per_section` posts of that category ranked by upvotes, media saved to
@@ -449,7 +458,9 @@ def get_top_memes_by_section(per_section, output_dir, excluded_ids):
     Candidates that fail to download validly (even after retries) are
     skipped in favor of the next-highest-voted one.
     """
+    global LAST_CANDIDATE_COUNT
     buckets = collect_candidates(per_section, excluded_ids)
+    LAST_CANDIDATE_COUNT = sum(len(v) for v in buckets.values())
 
     result = {}
     for category in ("photo", "gif", "video"):
@@ -586,6 +597,15 @@ def resolve_image_base_url():
 LATEST_FILE = os.path.join("docs", "latest.json")
 
 
+def report_status(level, message):
+    """
+    Leave a note for the emailer dashboard: a GitHub Actions annotation
+    titled "bot-status". Use "error" when nothing could be sent.
+    """
+    text = " ".join(str(message).split()).replace("%", "%25")
+    print(f"::{level} title=bot-status::{text}", flush=True)
+
+
 def write_latest(item_count, status):
     """Run status for the dashboard in docs/ (committed by the workflow)."""
     os.makedirs(os.path.dirname(LATEST_FILE), exist_ok=True)
@@ -623,7 +643,15 @@ def cmd_generate():
         print("No memes found.")
         with open(os.path.join(EMAIL_DIR, "meta.json"), "w") as f:
             json.dump({"total": 0}, f)
-        write_latest(0, "no new memes")
+        if LAST_FEED_POST_COUNT == 0:
+            report_status("error", "9GAG trả về 0 bài, không gửi email.")
+            write_latest(0, "9GAG feed returned 0 posts")
+        elif LAST_CANDIDATE_COUNT:
+            # The feed had new posts but none could be downloaded.
+            report_status("error", f"Có {LAST_CANDIDATE_COUNT} meme mới nhưng không tải được cái nào, không gửi email.")
+            write_latest(0, "memes found but none downloaded")
+        else:
+            write_latest(0, "no new memes")
         return
 
     animated_count = sum(1 for m in all_memes(sections) if m["has_gif_preview"])
