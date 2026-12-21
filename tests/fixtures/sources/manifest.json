@@ -1,0 +1,47 @@
+{
+ "captured_at": "2026-12-21T09:54:07Z",
+ "checks": {
+  "9gag hot feed": {
+   "error": null,
+   "requests": [
+    "GET https://9gag.com/v1/group-posts/group/default/type/hot",
+    "GET https://9gag.com/v1/group-posts/group/default/type/hot?after=aRLQ4bA%2CaXLbMQv%2CaYGbOjm&c=10",
+    "GET https://9gag.com/v1/group-posts/group/default/type/hot?after=aBZK6Bx%2CaQgqv5z%2CaO2qeWE&c=20"
+   ],
+   "seconds": 0.9,
+   "status": "answered"
+  }
+ },
+ "responses": {
+  "GET https://9gag.com/v1/group-posts/group/default/type/hot": {
+   "encoding": "utf-8",
+   "file": "001-9gag-com-v1-group-posts-group-default-type-hot.json.gz",
+   "headers": {
+    "content-type": "application/json",
+    "last-modified": "Mon, 21 Dec 2026 09:54:06 GMT"
+   },
+   "status": 200,
+   "url": "https://9gag.com/v1/group-posts/group/default/type/hot"
+  },
+  "GET https://9gag.com/v1/group-posts/group/default/type/hot?after=aBZK6Bx%2CaQgqv5z%2CaO2qeWE&c=20": {
+   "encoding": "utf-8",
+   "file": "003-9gag-com-v1-group-posts-group-default-type-hot.json.gz",
+   "headers": {
+    "content-type": "application/json",
+    "last-modified": "Mon, 21 Dec 2026 09:54:07 GMT"
+   },
+   "status": 200,
+   "url": "https://9gag.com/v1/group-posts/group/default/type/hot?after=aBZK6Bx%2CaQgqv5z%2CaO2qeWE&c=20"
+  },
+  "GET https://9gag.com/v1/group-posts/group/default/type/hot?after=aRLQ4bA%2CaXLbMQv%2CaYGbOjm&c=10": {
+   "encoding": "utf-8",
+   "file": "002-9gag-com-v1-group-posts-group-default-type-hot.json.gz",
+   "headers": {
+    "content-type": "application/json",
+    "last-modified": "Mon, 21 Dec 2026 09:54:07 GMT"
+   },
+   "status": 200,
+   "url": "https://9gag.com/v1/group-posts/group/default/type/hot?after=aRLQ4bA%2CaXLbMQv%2CaYGbOjm&c=10"
+  }
+ }
+}
