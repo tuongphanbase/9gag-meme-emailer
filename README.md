@@ -80,3 +80,7 @@ https://www.timeanddate.com/worldclock/converter.html)
 - If the run fails, check the Actions tab -> the failed run -> logs. Common
   causes: a secret is missing/misspelled, or the Gmail app password was
   revoked.
+
+## Saved source pages
+
+`tests/fixtures/sources/` holds saved copies of the real pages the bot reads, and `tests/test_source_samples.py` checks the bot still reads them, offline, on every push. The **Check sources** workflow fetches fresh copies every day (no email, no secrets) and turns red when a site changes its layout, before the bot sends a wrong or empty email. Run it by hand with **save** ticked to replace the saved copies; `python tools/capture_sources.py` does the same locally.
