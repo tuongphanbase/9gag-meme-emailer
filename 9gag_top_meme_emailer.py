@@ -61,20 +61,18 @@ import io
 import json
 import os
 import shutil
-import smtplib
-import ssl
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from html import escape, unescape
 
 import requests
 from PIL import Image
 from urllib.parse import quote
+
+import botkit
 
 # 9gag's unofficial hot-feed API (no auth required for SFW content)
 # Format is /group-posts/group/<GROUP>/type/<SECTION> — "default" is the
@@ -174,23 +172,14 @@ FEED_FETCH_ATTEMPTS = 3
 
 def get_feed_page(url):
     """GET one page of the hot feed, retrying a timeout, a dropped connection
-    or a 429/5xx answer (with a growing wait) before giving up."""
-    for attempt in range(1, FEED_FETCH_ATTEMPTS + 1):
-        try:
-            resp = requests.get(url, headers=HEADERS, timeout=15)
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
-            if attempt == FEED_FETCH_ATTEMPTS:
-                raise
-            print(f"9gag feed request failed ({e}), retrying...", file=sys.stderr)
-            time.sleep(DOWNLOAD_RETRY_BACKOFF_SECONDS * attempt)
-            continue
-        if resp.status_code != 200:
-            print(f"9gag API returned {resp.status_code}: {resp.text[:500]}", file=sys.stderr)
-            if (resp.status_code == 429 or resp.status_code >= 500) and attempt < FEED_FETCH_ATTEMPTS:
-                time.sleep(DOWNLOAD_RETRY_BACKOFF_SECONDS * attempt)
-                continue
-        resp.raise_for_status()
-        return resp
+    or a 429/5xx answer (with a growing wait) before giving up. (The retry
+    loop is botkit.http_get, shared by all the bots.)"""
+    try:
+        return botkit.http_get(url, headers=HEADERS, timeout=15, attempts=FEED_FETCH_ATTEMPTS,
+                               wait=DOWNLOAD_RETRY_BACKOFF_SECONDS, label="9gag feed")
+    except requests.HTTPError as e:
+        print(f"9gag API returned {e.response.status_code}: {e.response.text[:500]}", file=sys.stderr)
+        raise
 
 
 def fetch_hot_pages(max_pages=MAX_CANDIDATE_PAGES):
@@ -688,18 +677,8 @@ def cmd_generate():
 
 
 def cmd_send():
-    sender = os.environ.get("GMAIL_ADDRESS")
-    app_password = os.environ.get("GMAIL_APP_PASSWORD")
-    recipient = os.environ.get("MEME_RECIPIENT")
-
-    missing = [name for name, val in [
-        ("GMAIL_ADDRESS", sender),
-        ("GMAIL_APP_PASSWORD", app_password),
-        ("MEME_RECIPIENT", recipient),
-    ] if not val]
-    if missing:
-        print(f"Missing required environment variables: {', '.join(missing)}", file=sys.stderr)
-        sys.exit(1)
+    sender, app_password, recipient = botkit.require_env(
+        "GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "MEME_RECIPIENT")
 
     with open(os.path.join(EMAIL_DIR, "meta.json")) as f:
         meta = json.load(f)
@@ -707,24 +686,9 @@ def cmd_send():
         print("No memes were found in the generate step — not sending an email.")
         return
 
-    with open(os.path.join(EMAIL_DIR, "subject.txt")) as f:
-        subject = f.read()
-    with open(os.path.join(EMAIL_DIR, "body.html")) as f:
-        html = f.read()
-    with open(os.path.join(EMAIL_DIR, "body.txt")) as f:
-        text = f.read()
-
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = sender
-    msg["To"] = recipient
-    msg.attach(MIMEText(text, "plain"))
-    msg.attach(MIMEText(html, "html"))
-
-    context = ssl.create_default_context()
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=context) as server:
-        server.login(sender, app_password)
-        server.send_message(msg)
+    draft = botkit.read_draft(EMAIL_DIR)
+    msg = botkit.build_email(draft["subject"], sender, recipient, draft["text"], draft["html"])
+    botkit.send_email(msg, sender, app_password)
 
     print(f"Sent to {recipient}!")
 
