@@ -70,7 +70,7 @@ import time
 from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from html import escape
+from html import escape, unescape
 
 import requests
 from PIL import Image
@@ -162,6 +162,37 @@ def fetch_media_bytes(url, expect="image", retries=DOWNLOAD_RETRIES):
     raise RuntimeError(f"Failed to download valid {expect} from {url}: {last_error}")
 
 
+def clean_title(raw):
+    """9gag sends titles HTML-escaped and sometimes empty; return readable
+    text, with a fallback so no card shows a blank caption."""
+    title = unescape(raw or "").strip()
+    return title or "Untitled meme"
+
+
+FEED_FETCH_ATTEMPTS = 3
+
+
+def get_feed_page(url):
+    """GET one page of the hot feed, retrying a timeout, a dropped connection
+    or a 429/5xx answer (with a growing wait) before giving up."""
+    for attempt in range(1, FEED_FETCH_ATTEMPTS + 1):
+        try:
+            resp = requests.get(url, headers=HEADERS, timeout=15)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            if attempt == FEED_FETCH_ATTEMPTS:
+                raise
+            print(f"9gag feed request failed ({e}), retrying...", file=sys.stderr)
+            time.sleep(DOWNLOAD_RETRY_BACKOFF_SECONDS * attempt)
+            continue
+        if resp.status_code != 200:
+            print(f"9gag API returned {resp.status_code}: {resp.text[:500]}", file=sys.stderr)
+            if (resp.status_code == 429 or resp.status_code >= 500) and attempt < FEED_FETCH_ATTEMPTS:
+                time.sleep(DOWNLOAD_RETRY_BACKOFF_SECONDS * attempt)
+                continue
+        resp.raise_for_status()
+        return resp
+
+
 def fetch_hot_pages(max_pages=MAX_CANDIDATE_PAGES):
     """Yield successive pages of the hot feed's post list."""
     next_cursor = None
@@ -170,10 +201,7 @@ def fetch_hot_pages(max_pages=MAX_CANDIDATE_PAGES):
         if next_cursor:
             url = f"{NINEGAG_HOT_URL}?{next_cursor}"
 
-        resp = requests.get(url, headers=HEADERS, timeout=15)
-        if resp.status_code != 200:
-            print(f"9gag API returned {resp.status_code}: {resp.text[:500]}", file=sys.stderr)
-        resp.raise_for_status()
+        resp = get_feed_page(url)
         data = resp.json().get("data", {})
 
         posts = data.get("posts", [])
@@ -341,12 +369,13 @@ def collect_candidates(per_section_target, excluded_ids):
 
             video_url = None
             if category in ("video", "gif"):
-                video_url = images["image460sv"]["url"]
+                # Some video/gif posts have no mp4; fall back to the still image.
+                video_url = (images.get("image460sv") or {}).get("url")
 
             buckets[category].append({
                 "id": post_id,
                 "category": category,
-                "title": post.get("title", "Untitled meme"),
+                "title": clean_title(post.get("title")),
                 "votes": post.get("upVoteCount", 0),
                 "thumb_url": thumb_url,
                 "video_url": video_url,
