@@ -2,6 +2,13 @@
 
 Live page: https://tuongphanbase.github.io/9gag-meme-emailer/
 
+> Since 30/12/2026 the bot runs once a day (from 5:00 AM Vietnam time) and
+> sends no email of its own: it saves the top 3 images, videos and GIFs to
+> `docs/digest.json`, and the "Tổng hợp buổi sáng" email of
+> [emailer-dashboard](https://github.com/tuongphanbase/emailer-dashboard)
+> (from 7:00) shows them in its "Meme 9GAG" section. `generate` then `send`
+> still sends a separate email by hand. The text below is from before.
+
 This repo emails you a digest of 9gag's hot feed every 6 hours, automatically,
 using GitHub's free scheduled-workflow runners. Nothing needs to run on your
 own machine.

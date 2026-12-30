@@ -2,12 +2,19 @@ name: Send Top Memes of the Day
 
 on:
   schedule:
-    # Every 6 hours: 00:00, 06:00, 12:00, 18:00 UTC (7am, 1pm, 7pm, 1am in
-    # Vietnam). Cron is always UTC on GitHub Actions — convert your local time.
-    # Posts sent in the last SENT_RETENTION_HOURS are skipped, so each email
-    # only has new memes.
-    - cron: "0 */6 * * *"
-  workflow_dispatch: {}   # lets you trigger it manually from the Actions tab to test
+    # Once a day from 22:00 UTC = 5:00 AM in Vietnam (UTC+7). Cron is always
+    # UTC. GitHub starts scheduled runs late or drops them, so several morning
+    # times are listed; the first run from 5:00 does the day's job and
+    # state/daily_done.json makes the rest skip. Since 30/12/2026 no email of
+    # its own: the top memes go to docs/digest.json, and emailer-dashboard's
+    # morning summary email (from 7:00) shows them. Posts saved in the last
+    # SENT_RETENTION_HOURS are skipped, so each day only has new memes.
+    - cron: "0 22 * * *"
+    - cron: "30 22 * * *"
+    - cron: "0 23 * * *"
+    - cron: "30 23 * * *"
+    - cron: "0 0 * * *"
+  workflow_dispatch: {}   # lets you trigger it manually from the Actions tab (saves only, sends nothing)
 
 permissions:
   contents: write   # push images to the meme-assets branch and history to main
@@ -21,12 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Without the Gmail secrets, the Send step is skipped (with a warning)
-      # instead of failing the run every time.
-      HAS_GMAIL: ${{ secrets.GMAIL_ADDRESS != '' && secrets.GMAIL_APP_PASSWORD != '' }}
       IMAGE_BRANCH: meme-assets
       # How many past runs' images stay hosted. Emails older than this lose
-      # their images (8 runs = 2 days at every 6 hours).
+      # their images (8 runs = 8 days at one run a day).
       ASSET_RUNS_TO_KEEP: "8"
     steps:
       - name: Check out repo
@@ -37,20 +41,32 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Is today's run due?
+        id: due
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python -c "import botkit; botkit.github_output_daily_due(5)"
+          else
+            echo "due=true" >> "$GITHUB_OUTPUT"   # a manual run always runs
+          fi
+
       - name: Install ffmpeg (for video/gif previews)
+        if: steps.due.outputs.due == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Install dependencies
         run: pip install -r requirements.txt
 
       - name: Generate email and images
+        if: steps.due.outputs.due == 'true'
         env:
-          MEMES_PER_SECTION: "30"   # top N per section (images, videos, gifs)
+          MEMES_PER_SECTION: "3"    # top N per section (images, videos, gifs) for the morning summary
           GRID_COLUMNS: "3"         # cards per row
           TIMEZONE: "Asia/Ho_Chi_Minh"
         run: python 9gag_top_meme_emailer.py generate
 
       - name: Publish images to the meme-assets branch
+        if: steps.due.outputs.due == 'true'
         env:
           REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
         run: |
@@ -85,26 +101,19 @@ jobs:
           git push -q -f "$REPO_URL" "HEAD:refs/heads/$IMAGE_BRANCH"
 
       - name: Wait for images to be served
+        if: steps.due.outputs.due == 'true'
         run: sleep 20
 
-      - name: Warn that the Gmail secrets are missing
-        if: env.HAS_GMAIL != 'true'
-        run: echo "::warning::GMAIL_ADDRESS / GMAIL_APP_PASSWORD secrets are not set, so no email was sent. Add them in Settings -> Secrets and variables -> Actions."
-
-      - name: Send email
-        if: env.HAS_GMAIL == 'true'
-        env:
-          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          MEME_RECIPIENT: ${{ secrets.MEME_RECIPIENT }}
-        run: python 9gag_top_meme_emailer.py send
+      - name: Save the memes for the morning summary
+        if: steps.due.outputs.due == 'true'
+        run: python 9gag_top_meme_emailer.py digest
 
       - name: Save sent-post history and dashboard status
         run: |
-          if [ -n "$(git status --porcelain state/ docs/latest.json)" ]; then
+          if [ -n "$(git status --porcelain state/ docs/latest.json docs/digest.json)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-            for f in state/sent_ids.json docs/latest.json; do
+            for f in state/sent_ids.json state/daily_done.json docs/latest.json docs/digest.json; do
               [ -f "$f" ] && git add "$f"
             done
             git commit -q -m "Update sent meme history [skip ci]"

@@ -22,8 +22,15 @@ This script runs in two phases so the workflow can push the images to GitHub
         -> downloads/classifies/compresses media, saves it under ./previews/,
            and writes the composed email (subject/html/text) under ./email/
 
+    python 9gag_top_meme_emailer.py digest
+        -> saves those memes (title, link, hosted image) to docs/digest.json
+           for emailer-dashboard's morning summary email, then records them as
+           sent. Since 30/12/2026 this is what the workflow runs, once a day:
+           no email of its own.
+
     python 9gag_top_meme_emailer.py send
-        -> reads ./email/* and sends it via Gmail SMTP
+        -> reads ./email/* and sends it via Gmail SMTP (kept for an email
+           sent by hand)
 
 SETUP
 -----
@@ -641,6 +648,8 @@ def cmd_generate():
             write_latest(0, "memes found but none downloaded")
         else:
             write_latest(0, "no new memes")
+            with open(os.path.join(EMAIL_DIR, "meta.json"), "w") as f:
+                json.dump({"total": 0, "status": "no new memes"}, f)
         return
 
     animated_count = sum(1 for m in all_memes(sections) if m["has_gif_preview"])
@@ -670,7 +679,11 @@ def cmd_generate():
     with open(os.path.join(EMAIL_DIR, "body.txt"), "w") as f:
         f.write(text)
     with open(os.path.join(EMAIL_DIR, "meta.json"), "w") as f:
-        json.dump({"total": total, "ids": [str(m["id"]) for m in all_memes(sections)]}, f)
+        json.dump({"total": total, "ids": [str(m["id"]) for m in all_memes(sections)],
+                   "memes": [{"id": str(m["id"]), "title": m["title"], "url": m["post_url"],
+                              "image": f"{image_base_url}/{quote(m['filename'])}",
+                              "meta": f"{m['votes']:,} upvotes" + (" · GIF" if m["has_gif_preview"] else "")}
+                             for m in all_memes(sections)]}, f, ensure_ascii=False)
     write_latest(total, "ok")
 
     print(f"Generated {total} meme(s). Images saved to ./{PREVIEWS_DIR}/, email saved to ./{EMAIL_DIR}/")
@@ -698,15 +711,28 @@ def cmd_send():
     print(f"Recorded {len(meta.get('ids', []))} post ID(s) in {STATE_FILE}.")
 
 
-def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("generate", "send"):
-        print("Usage: python 9gag_top_meme_emailer.py [generate|send]", file=sys.stderr)
-        sys.exit(1)
+def cmd_digest():
+    """Save the generated memes for emailer-dashboard's morning summary email
+    (docs/digest.json) and record them as sent. A run whose feed failed saves
+    nothing, so the next run tries again."""
+    with open(os.path.join(EMAIL_DIR, "meta.json")) as f:
+        meta = json.load(f)
+    memes = meta.get("memes") or []
+    if not memes and meta.get("status") != "no new memes":
+        print("No memes this run (the feed failed or nothing could be downloaded) - nothing saved.")
+        return
+    botkit.save_digest(items=memes, link=("Xem thêm trên 9GAG", "https://9gag.com/hot"))
+    save_sent_ids(load_sent_ids(), meta.get("ids", []))
+    botkit.mark_daily_done()
+    print(f"Saved {len(memes)} meme(s) to {botkit.DIGEST_FILE} and recorded them as sent.")
 
-    if sys.argv[1] == "generate":
-        cmd_generate()
-    else:
-        cmd_send()
+
+def main():
+    commands = {"generate": cmd_generate, "digest": cmd_digest, "send": cmd_send}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        print("Usage: python 9gag_top_meme_emailer.py [generate|digest|send]", file=sys.stderr)
+        sys.exit(1)
+    commands[sys.argv[1]]()
 
 
 if __name__ == "__main__":

@@ -46,5 +46,38 @@ class StatusNotes(unittest.TestCase):
         self.assertEqual(latest["status"], "no new memes")
 
 
+class Digest(unittest.TestCase):
+    def run_digest(self, meta):
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                os.makedirs(emailer.EMAIL_DIR)
+                with open(os.path.join(emailer.EMAIL_DIR, "meta.json"), "w") as f:
+                    json.dump(meta, f)
+                with mock.patch.object(emailer.botkit, "mark_daily_done") as done, \
+                        mock.patch.object(emailer, "save_sent_ids") as sent, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    emailer.cmd_digest()
+                saved = emailer.botkit.load_json(emailer.botkit.DIGEST_FILE)
+            finally:
+                os.chdir(cwd)
+        return saved, done.called, sent.called
+
+    def test_memes_go_to_the_morning_summary(self):
+        meme = {"id": "a1", "title": "T", "url": "https://9gag.com/gag/a1", "image": "https://raw/x.jpg", "meta": "9 upvotes"}
+        saved, done, sent = self.run_digest({"total": 1, "ids": ["a1"], "memes": [meme]})
+        self.assertEqual(saved["items"], [meme])
+        self.assertTrue(done and sent)
+
+    def test_failed_feed_saves_nothing(self):
+        saved, done, sent = self.run_digest({"total": 0})
+        self.assertIsNone(saved)
+        self.assertFalse(done or sent)
+        saved, done, _ = self.run_digest({"total": 0, "status": "no new memes"})
+        self.assertEqual(saved["items"], [])
+        self.assertTrue(done)
+
+
 if __name__ == "__main__":
     unittest.main()
